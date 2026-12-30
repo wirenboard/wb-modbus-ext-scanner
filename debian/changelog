@@ -2,7 +2,7 @@ wb-modbus-ext-scanner (1.5.5) stable; urgency=medium
 
   * Give in the protocol docs the exact arbitration timings for every speed:
     the start of the first window and the window length for 0x46 and 0x60,
-    and the timeout formulas that follow from them
+    and the formulas of the arbitration end that follow from them
   * Describe the arbitration rules for a device, the arbitration markers of
     scan and events, the exception reply inside 0x09, and that a Wiren Board
     controller scans with 0x60, so a new device needs both 0x46 and 0x60

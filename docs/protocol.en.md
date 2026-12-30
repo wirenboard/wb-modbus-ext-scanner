@@ -277,11 +277,13 @@ The values for `0x46` come as follows. A device counts time with a timer whose s
 
 The formulas set only the moments on the bus. A device detects the end of the request itself, by the silence after the last byte. The Modbus standard allows a pause of up to 1.5 characters inside a frame, so Wiren Board devices wait 28 bits after the last byte is received: a pause of 1.5 characters plus the reception time of the next byte. The time left to parse the request runs from that moment to the start of the first window. For the `0x46` command it is 8 bits at speeds up to 9600, 417 µs at 19200, and more at higher speeds. For the `0x60` command it is 16 bits at any speed: 139 µs at 115200 and 69 µs at 230400. A device that has not made it follows the rule "Being late for the first window" above.
 
-The timeout for receiving a response is calculated as `start of the first window + duration of the arbitration window * number of bits in arbitration`. The number of arbitration bits is 32 for scanning and 12 for events.
+Arbitration ends `start of the first window + duration of the arbitration window * number of bits in arbitration` after the request. The number of arbitration bits is 32 for scanning and 12 for events.
+
+The response of the winner starts after the end of arbitration, so the client's timeout is longer. To the end of arbitration the client adds the time the device takes to prepare the response and turn on its transmitter, the time to receive the response, and the latencies of its own adapter and operating system.
 
 _To poll for events, you can use an optimized timeout value—see details below._
 
-Formula for calculating the timeout:
+Formula for the end of arbitration:
 
 ```
 0x46:  max(36 bits, 20 bits + 833us) + N * (12 bits + ceil_step(50us))

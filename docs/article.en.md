@@ -268,7 +268,7 @@ To understand the timings, let’s revisit the structure of a UART frame. Each b
 - **Lower Limit:** 800 µs, experimentally determined with a safety margin, ensuring devices have time to process the request and decide whether to participate in arbitration. Devices count it as 833 µs (1/1200 s) after the first 20 bits of silence: `20 bits + 833 µs`.  
 - **Arbitration Window Duration:** The time required to transmit one 12-bit UART frame (8 data bits, 1 parity bit, 2 stop bits, and 1 start bit) plus at least 50 µs for processing. The margin is rounded up to the timer step: 1 bit at speeds up to 9600 and 4 bits at higher ones.  
 - **Timeout for Receiving Response:** The time the master waits to determine if no devices support Fast Modbus, after which it falls back to classic polling.  
-- **Calculation:** `Wait for arbitration start + (Arbitration window duration * Number of bits in arbitration)`.
+- **Calculation:** `Wait for arbitration start + (Arbitration window duration * Number of bits in arbitration)`. This is the end of arbitration: the winner starts its response after it, so a master that waits for the response frame adds the time to prepare and receive the response and its own latencies.
 
 The exact values for every speed are in the [protocol description](protocol.en.md#timings).
 
