@@ -210,7 +210,7 @@ We adopted **silence** as the recessive state and **transmission of a specific s
 ![Oscillogram of arbitration on the RS-485 bus](media/en/rs485_arbitration_scope.png "Oscillogram of arbitration on the RS-485 bus")
 _Waveform of arbitration on the RS-485 bus_
 
-Dominant state is transmitted as `0xFF` using standard USART transmission and hardware-controlled bus drivers. `0xFF` represents the maximum value for a single byte and is sent as a 1-bit pulse during the start bit. For the rest of the transmission, the bus remains in state 1 (IDLE). This approach minimizes desynchronization between slave transmitters.
+Dominant state is transmitted as `0xFF` using standard USART transmission and hardware-controlled bus drivers. `0xFF` represents the maximum value for a single byte and is sent as a 1-bit pulse during the start bit. For the rest of the transmission, the bus remains in state 1 (IDLE). With even parity the parity bit is 0 as well and gives a second pulse. This approach minimizes desynchronization between slave transmitters.
 
 **Recessive state** is silence during the arbitration window, meaning the transmitter is disabled. This avoids the RS-485 hardware limitation where simultaneous transmission of different states is impossible.
 
@@ -265,7 +265,7 @@ To understand the timings, let’s revisit the structure of a UART frame. Each b
 
 - **Wait for Arbitration Start:** The time between the master’s request and the first arbitration window.  
 - **Upper Limit:** The transmission time of 3 characters of 12 bits (the Modbus standard has 3.5), allowing the master to switch from transmitter to receiver mode.  
-- **Lower Limit:** 800 µs, experimentally determined with a safety margin, ensuring devices have time to process the request and decide whether to participate in arbitration. It follows the 20 bits of silence that end the request, and the timer step makes it 833 µs: `20 bits + 833 µs`.  
+- **Lower Limit:** 800 µs, experimentally determined with a safety margin, ensuring devices have time to process the request and decide whether to participate in arbitration. Devices count it as 833 µs (1/1200 s) after the first 20 bits of silence: `20 bits + 833 µs`.  
 - **Arbitration Window Duration:** The time required to transmit one 12-bit UART frame (8 data bits, 1 parity bit, 2 stop bits, and 1 start bit) plus at least 50 µs for processing. The margin is rounded up to the timer step: 1 bit at speeds up to 9600 and 4 bits at higher ones.  
 - **Timeout for Receiving Response:** The time the master waits to determine if no devices support Fast Modbus, after which it falls back to classic polling.  
 - **Calculation:** `Wait for arbitration start + (Arbitration window duration * Number of bits in arbitration)`.

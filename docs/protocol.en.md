@@ -233,9 +233,9 @@ Rules for a device:
 - **A busy bus.** Before transmitting a byte, the state of the USART BSY flag is checked. If another device has already transmitted the start bit, the device remains silent during the current **arbitration window** and takes the dominant bit as transmitted. Thus, a mismatch of the devices' timers of several bits is acceptable. The bus must be checked as close to the transmission as possible.
 - **No transmitter lead time.** The bus driver turns on together with the start bit of the pulse. Turned on earlier, it holds a one on the bus over the start bit of another device, and a third device may not receive that pulse.
 - **Reception in a window.** A device that is silent in a window and receives a byte has lost arbitration. It transmits nothing more until arbitration ends, but keeps counting the windows. Any byte received during arbitration is an arbitration bit, not data.
-- **A byte with an error.** A byte with a parity or framing error also counts as a pulse of another device: the pulses of two devices overlap with a small shift, and a third one receives a distorted byte. The exception is a byte with an error received at the very start of a window: in the first 2 bits at speeds up to 9600, in the first 8 bits at higher ones. It is the tail of the pulses of the previous window.
+- **A byte with an error.** A byte with a parity or framing error also counts as a pulse of another device: the pulses of two devices overlap with a small shift, and a third one receives a distorted byte. The exception is a byte with an error whose reception ended at the very start of a window: within the first 2 bits at speeds up to 9600, within the first 8 bits at higher ones. It is the tail of the pulses of the previous window.
 - **The device's own pulse.** The receiver hears the pulses of the device itself too. A received byte belongs to the window it came in: the device's own pulse, handled late, must not be taken for a pulse of another device in the next window.
-- **Being late for the first window.** If the device has not parsed the request by the start of the first window, it transmits the pulse only if the pulse still fits into the window. Otherwise the pulse ends in the next window and is taken there for a bit of another device. The following windows keep the same grid. If the first window is already over, the device gives up arbitration.
+- **Being late for the first window.** If the device has not parsed the request by the start of the first window, it transmits the pulse only if the pulse still fits into the window: a pulse needs 12 bits, that is a byte with a parity bit and a stop bit plus one bit of margin. Otherwise the pulse ends in the next window and is taken there for a bit of another device. Having skipped the pulse, the device listens to the bus in this window as with a recessive bit. The following windows keep the same grid. If the first window is already over, the device gives up arbitration.
 - **The response.** The winner starts its response when the last window is over, not right after its last pulse.
 
 The client is silent during arbitration.
@@ -272,8 +272,10 @@ The `0x60` command, legacy rules: at any speed the first window starts after 44 
 
 The values for `0x46` come as follows. A device counts time with a timer whose step is 1 bit at speeds up to 9600 and 4 bits at higher ones.
 
-- The start of the first window is `max(36 bits, 20 bits + 833 µs)`. 36 bits are 3 characters of 12 bits (the Modbus specification has 3.5 characters). 20 bits and 833 µs are the pause by which a device learns the end of the request, and the time for a controller with an 8 MHz clock to process it: 800 µs were selected experimentally, and the timer step makes it 833.
+- The start of the first window is `max(36 bits, 20 bits + 833 µs)`. 36 bits are 3 characters of 12 bits (the Modbus specification has 3.5 characters). 20 bits + 833 µs give a controller with an 8 MHz clock time to parse the request at high speeds: 800 µs were selected experimentally, and devices use 833 µs (1/1200 s), a whole number of timer steps at every speed above 9600.
 - The arbitration window is the reception time of 12 bits (one UART frame with 2 stop bits and a parity bit) plus a margin for interrupt processing. The margin is at least 50 µs (selected experimentally) and is rounded up to the timer step.
+
+The formulas set only the moments on the bus. A device detects the end of the request itself, by the silence after the last byte. The Modbus standard allows a pause of up to 1.5 characters inside a frame, so Wiren Board devices wait 28 bits after the last byte is received: a pause of 1.5 characters plus the reception time of the next byte. The time left to parse the request runs from that moment to the start of the first window: 8 bits at speeds up to 9600, 417 µs at 19200, and more at higher speeds.
 
 The timeout for receiving a response is calculated as `start of the first window + duration of the arbitration window * number of bits in arbitration`. The number of arbitration bits is 32 for scanning and 12 for events.
 
@@ -356,7 +358,7 @@ This packet is sent by the device that wins the arbitration (lowest priority tok
 Example:
 `<- FD 46 12 52 5D`
 
-The cycle of an event request and device response for one event with 2 bytes of data takes **42** frames, which corresponds to **48.125** ms at 9600 baud and **4.01** ms at 115200 baud.
+The cycle of an event request and a device response with one event with 2 bytes of data takes (9 bytes of the request + 14 bytes of the response) × 11 bits + the start of the first window + 12 arbitration windows (see [Timings](#timings)). This is at least 445 bits, about **46** ms, at 9600 baud and at least 609 bits, about **5.3** ms, at 115200 baud.
 
 ## Event polling order
 
@@ -426,7 +428,7 @@ A confirmation with the device's own `server_id` and a flag equal to the current
 - it resets the sent events. An event that occurred again after it was sent stays waiting to be sent with the new value;
 - it toggles the flag, even if there was nothing to reset.
 
-A confirmation with the other flag changes nothing: the unconfirmed packet comes again with the same flag. A device also skips a request with another `server_id` in the confirmation field: its events wait for the confirmation, however many requests pass.
+A confirmation with the other flag changes nothing: the unconfirmed packet comes again with the same flag. A device also ignores a confirmation that carries another `server_id`: its events wait for their own confirmation, however many requests pass. The device takes part in the arbitration of such a request as usual.
 
 As long as the client confirms only the packets it has received, no two different consecutive packets from the same device have the same flag. Flags from different devices are independent.
 
