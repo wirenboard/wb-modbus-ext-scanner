@@ -112,7 +112,7 @@ Example:
 <-FF FF FF FF FF FF FF FF FF FD 46 03 00 01 EB 37 0C CE DC
 ```
 
-Everything the client receives before the response frame is arbitration pulses, see [How arbitration works](#how-arbitration-works). Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
+Before the response frame the client receives arbitration pulses and skips them, see [How arbitration works](#how-arbitration-works). Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
 
 Between scanning requests, the client can execute any command—for example, reading information about the device or changing the address by accessing the device via its serial number.
 
@@ -152,7 +152,7 @@ The marker:
 
 For the `0x60` scan command, legacy arbitration rules apply: the window duration is 20 bits at the current baud rate, and arbitration begins 44 bits after the last byte of the request. With the `0x46` command the window and the start of arbitration depend on the speed, see [Timings](#timings).
 
-Scanning one device with the `0x60` command takes the following interval:
+Scanning one device with the `0x60` command takes at least the following interval:
 - (5 bytes × 10 bits per byte) for the request
 - plus 44 bits of waiting for arbitration
 - plus ((28 + 4) arbitration fields × 20 bits per arbitration window)
@@ -238,7 +238,7 @@ Rules for a device:
 - **Being late for the first window.** If the device has not parsed the request by the start of the first window, it transmits the pulse only if the pulse still fits into the window: a pulse needs 12 bits, that is a byte with a parity bit and a stop bit plus one bit of margin. Otherwise the pulse ends in the next window and is taken there for a bit of another device. Having skipped the pulse, the device listens to the bus in this window as with a recessive bit. The following windows keep the same grid. If the first window is already over, the device gives up arbitration.
 - **The response.** The winner starts its response when the last window is over, not right after its last pulse.
 
-The client is silent during arbitration. It receives the pulses of the devices as `0xFF` bytes. The pulses of two devices that overlap with a shift may arrive as a distorted byte, for example `0xFE`, or as a byte with a parity or framing error. So the client looks for the start of the response frame among all received bytes and checks the checksum.
+The client is silent during arbitration. It receives the pulses of the devices as `0xFF` bytes. The pulses of two devices that overlap with a shift may arrive as a distorted byte, for example `0xFE`, or as a byte with a parity or framing error. So the client looks for the start of the response frame among all received bytes: it checks the checksum and, if it does not match, goes on searching from the next byte.
 
 The window timer is not adjusted to the received bytes during arbitration. All devices count the windows from the end of the request, so the difference of their clock frequencies adds up from window to window and has to fit into the margin of a window. A device needs an accurate clock, from a crystal.
 
@@ -279,9 +279,9 @@ The formulas set only the moments on the bus. A device detects the end of the re
 
 Arbitration ends `start of the first window + duration of the arbitration window * number of bits in arbitration` after the request. The number of arbitration bits is 32 for scanning and 12 for events.
 
-The response of the winner starts after the end of arbitration, so the client's timeout is longer. To the end of arbitration the client adds the time the device takes to prepare the response and turn on its transmitter, the time to receive the response, and the latencies of its own adapter and operating system.
+The response of the winner starts after the end of arbitration, so the client waits for the response frame longer. To the end of arbitration it adds the time the device takes to prepare the response and turn on its transmitter, the time to receive the response, and the latencies of its own adapter and operating system.
 
-_To poll for events, you can use an optimized timeout value—see details below._
+_When polling events, the client can tell earlier that there is no one to respond, by the first received byte, see [Timeout waiting for response in events](#timeout-waiting-for-response-in-events)._
 
 Formula for the end of arbitration:
 
@@ -400,7 +400,7 @@ Currently, there are two available event priorities (`HIGH` and `LOW`).
 
 ### Timeout waiting for response in events
 
-An event polling implementation can use a standard timeout formula where 12 arbitration bits are expected (4 priority marker bits and 8 `server_id` bits). In practice, you can use a hack that reduces this time.
+An event polling implementation can wait for the end of arbitration of 12 windows (4 priority marker bits and 8 `server_id` bits), see [Timings](#timings). In practice, you can use a hack that reduces this time.
 
 Recall that in arbitration, bit 0 is dominant (i.e., higher priority). The recessive bit (1) is not actually sent to the bus during arbitration.
 
@@ -415,7 +415,7 @@ In fact, the response timeout is defined as the time from sending the request un
 - For values from 240 to 247, the binary representation begins with `11110` — the first character appears in the **ninth** window.
 - Values greater than 247 are not allowed.
 
-This means that if no frame is received after waiting through 9 arbitration windows, there are no devices on the bus participating in arbitration.
+This means that if no character is received within 9 arbitration windows, there are no devices on the bus participating in arbitration. If a character has come, the response frame is still to be waited for, see [Timings](#timings).
 
 Thus, it is possible to reduce the waiting time from 12 arbitration windows to 9 (plus the waiting time for arbitration to start).
 

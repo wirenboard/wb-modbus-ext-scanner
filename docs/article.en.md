@@ -288,6 +288,8 @@ _Creating a timeout for receiving a response_
   - **Scan (32 bits):** `1006.9 µs + 173.6 µs * 32 = 6562.5 µs ≈ 6.6 ms`  
   - **Events (12 bits):** `1006.9 µs + 173.6 µs * 12 = 3090.3 µs ≈ 3.1 ms`
 
+These values are the end of arbitration: the response frame starts after it.
+
 ## Scan
 
 ### Principle
