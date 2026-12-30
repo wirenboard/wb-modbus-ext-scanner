@@ -270,7 +270,7 @@ To understand the timings, let’s revisit the structure of a UART frame. Each b
 - **Timeout for Receiving Response:** The time the master waits to determine if no devices support Fast Modbus, after which it falls back to classic polling.  
 - **Calculation:** `Wait for arbitration start + (Arbitration window duration * Number of bits in arbitration)`.
 
-The exact values for every speed are in the [protocol description](protocol.en.md#timings). It also says how long the master waits for the first byte: until the end of arbitration plus 2 characters and the master's own delays.
+The exact values for every speed are in the [protocol description](protocol.en.md#timings).
 
 
 ![Formation of a timeout for receiving a response](media/en/rs485_arbitration_timeout.png "Formation of a timeout for receiving a response")
