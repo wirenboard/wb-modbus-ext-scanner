@@ -37,6 +37,8 @@ To use extended functions, specific commands are reserved, within which a subcom
 
 If the scanning algorithm or its timing characteristics change, a new subcommand will be assigned for scanning.
 
+Only scanning and requests by serial number work with the `0x60` command, and its arbitration has timings of its own (see [Timings](#timings)). A Wiren Board controller searches for devices from its web interface with the `0x60` command: there may be devices on the bus that know only this one. So a new device needs both commands.
+
 It was observed that some devices, such as WB-MS, may respond to the broadcast address (`0`) with an unknown command type. To prevent this, extended mode operates through the reserved address `0xFD`.
 
 ## Request address
@@ -52,6 +54,8 @@ A device accepts each subcommand only at the address given in the table. It neit
 | `0x18` – event configuration | `0x46` | `0` | none, the setting is applied on every device |
 
 The response carries the same command as the request: a `0x60` request gets a `0x60` response.
+
+A device does not answer a subcommand that is not in the table.
 
 > Devices with older firmware accept `0x46` and `0x60` frames at any of the addresses `0`, `0xFD` and their own, and answer them, except `0x18` at address `0`. A client must not rely on this.
 
@@ -94,7 +98,7 @@ Example:
 
 ### Scan response function - 0x03
 
-After 3.5 frames of silence on the bus, all devices receive the command — regardless of the response delay setting — and arbitration occurs. This arbitration appears as periodic bytes with the value `0xFF` being sent on the bus. After arbitration, the devices decide which one will transmit information and determine whether any devices remain unscanned. The device that wins arbitration sends a packet with its information using the following structure:
+Having received the command, all devices on the bus run arbitration. It starts at the moment given in [Timings](#timings) and does not depend on the response delay setting. This arbitration appears as periodic bytes with the value `0xFF` being sent on the bus. After arbitration, the devices decide which one will transmit information and determine whether any devices remain unscanned. The device that wins arbitration sends a packet with its information using the following structure:
 
 - (1 byte) `0xFD` – broadcast address
 - (1 byte) `0x46` – command for extended functions
@@ -108,7 +112,7 @@ Example:
 <-FF FF FF FF FF FF FF FF FF FD 46 03 00 01 EB 37 0C CE DC
 ```
 
-In this case, the client ignores bytes with the value `0xFF` until it receives a response frame. Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
+Before the response frame the client receives arbitration pulses and skips them, see [How arbitration works](#how-arbitration-works). Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
 
 Between scanning requests, the client can execute any command—for example, reading information about the device or changing the address by accessing the device via its serial number.
 
@@ -131,7 +135,7 @@ The scan request can be repeated periodically, allowing the system to detect whe
 
 ## Scan order
 
-The client selects the speed and parity settings and sends the start scan command (`0x01`) with them. Next, wait the standard time (3.5 frames); after that, if there are devices on the bus, one of them will return a scan response with the command `0x03`. All preceding `0xFF` bytes must be ignored. If no response is received after the waiting period, then there are no devices on the bus with these connection settings, and you can proceed to scan using other port settings. If a response is received, you can send the command to continue scanning (`0x02`) to receive data about the next device. This process can be repeated until the scan is completed (`0x04`).
+The client selects the speed and parity settings and sends the start scan command (`0x01`) with them. Next, the devices run arbitration, and if there are devices on the bus, one of them will return a scan response with the command `0x03`. The bytes received before the response frame must be skipped: they are arbitration pulses, and not always `0xFF`. If no response is received within the timeout (see [Timings](#timings)), then there are no devices on the bus with these connection settings, and you can proceed to scan using other port settings. If a response is received, you can send the command to continue scanning (`0x02`) to receive data about the next device. This process can be repeated until the scan is completed (`0x04`).
 
 The client runs the whole scan, from `0x01` to `0x04`, with one command: `0x46` or `0x60`. Whether the two commands share the scan state is not defined by the protocol.
 
@@ -139,17 +143,22 @@ The client runs the whole scan, from `0x01` to `0x04`, with one command: `0x46` 
 
 You can read more about the arbitration algorithm below.
 
-Initially, there may be devices on the bus with the same addresses. Therefore, during a scan request, arbitration is performed based on each device's unique serial number and spans 32 **arbitration windows**.
+Initially, there may be devices on the bus with the same addresses. Therefore, during a scan request, arbitration is performed based on each device's unique serial number and spans 32 **arbitration windows**: 4 bits of a marker and the 28 low bits of the serial number, starting with the most significant bit.
 
-For the scan command (`0x60`), legacy arbitration rules apply: the window duration is 20 bits at the current baud rate, and arbitration begins 44 bits (3.5 bytes) after the last received request byte.
+The marker:
 
-Scanning one device takes the following interval:
+- `0x6` – the device has not been scanned yet;
+- `0xF` – the device has already been scanned. Such a device loses to unscanned ones in the very first window. If there are no unscanned devices, the winner answers `0x04`.
+
+For the `0x60` scan command, legacy arbitration rules apply: the window duration is 20 bits at the current baud rate, and arbitration begins 44 bits after the last byte of the request. With the `0x46` command the window and the start of arbitration depend on the speed, see [Timings](#timings).
+
+Scanning one device with the `0x60` command takes at least the following interval:
 - (5 bytes × 10 bits per byte) for the request
-- plus 44 bits of wait time for a response
+- plus 44 bits of waiting for arbitration
 - plus ((28 + 4) arbitration fields × 20 bits per arbitration window)
 - plus (10 bytes × 10 bits per byte) for the response
 
-This totals 834 bits, which, at a speed of 115200, lasts approximately 7.5 ms.
+This totals 834 bits, which, at a speed of 115200, lasts approximately 7.2 ms.
 
 > To speed up code execution in the interrupt, we aim to use a 32-bit architecture and restrict ourselves to a 32-bit arbitration field. However, in addition to the serial number, the high bits must convey a flag indicating the presence of new devices—and in the future, under decentralized regimes, possibly additional information. To accomplish this, you need to allocate fewer bits for the serial number (for example, 28 bits) and limit device serial numbers to values up to 2^28. This still allows for a large number of devices (and can be extended to the CAN bus).
 
@@ -204,17 +213,38 @@ Example:
 
 The longest `0x09` response is 261 bytes, for example to a read of 125 registers or 2000 bits. It is longer than a standard RTU frame (256 bytes), and the client must be ready to receive it.
 
+An exception comes in the same `0x09` frame: the `0x80` bit is set in the function code of the nested PDU, and the exception code follows it. The command and the subcommand do not change. An example is exception 2 (ILLEGAL DATA ADDRESS) to a read of a missing register with function 3:
+
+```
+<- FD 46 09 00 01 EB 37 83 02 XX XX
+```
+
 ## How arbitration works
 
 Arbitration is a method for devices to decide among themselves who will respond to a request and to determine whether there are more devices willing to respond. Arbitration is based on a unique value for each device (for example, a serial number or `server_id`, depending on the command). The principle is similar to arbitration in the CAN bus: each device transmits one bit of its unique value in sequence, starting with the most significant bit (MSB). When a device transmitting a recessive bit (1) detects a dominant bit (0) on the bus, it loses arbitration. By the end of the transmission of the unique value, only one device remains as the winner of the arbitration.
 
 Arbitration bits are transmitted one at a time into an **arbitration window** (a time interval). The dominant bit is transmitted by sending the value **0xFF** using normal USART transmission and hardware control of the bus driver. A recessive bit means that nothing is transmitted during the window interval—the bus remains silent, and the transceiver does not turn on. This approach bypasses the hardware limitations of RS485, which prevent simultaneous transmission of different states. The receiver circuitry is standard and can be disabled during transmission without affecting the protocol's operation.
 
-Before transmitting a byte, the state of the USART BSY flag is checked. If one device has already transmitted the start bit, all the others remain silent during the current **arbitration window**, indicating that a dominant bit has been transmitted. Thus, a timer mismatch of several bits is acceptable.
+All data bits of the `0xFF` byte are ones, as on a silent bus, so the byte leaves a single short pulse on the bus: the start bit. With even parity the parity bit is zero as well, and there are two pulses.
+
+Rules for a device:
+
+- **The pulse comes at the start of the window.** A dominant bit is transmitted at the start of an arbitration window. The windows follow one another, one per bit.
+- **A busy bus.** Before transmitting a byte, the state of the USART BSY flag is checked. If another device has already transmitted the start bit, the device remains silent during the current **arbitration window** and takes the dominant bit as transmitted. Thus, a mismatch of the devices' timers of several bits is acceptable. The bus must be checked as close to the transmission as possible.
+- **No transmitter lead time.** The bus driver turns on together with the start bit of the pulse. Turned on earlier, it holds a one on the bus over the start bit of another device, and a third device may not receive that pulse.
+- **Reception in a window.** A device whose bit in this window is recessive and which receives a byte in it has lost arbitration. It transmits nothing more until arbitration ends, but keeps counting the windows. A device that stayed silent because the bus was busy does not lose: its dominant bit counts as transmitted. Any byte received during arbitration is an arbitration bit, not data.
+- **A byte with an error.** A byte with a parity or framing error also counts as a pulse of another device: the pulses of two devices overlap with a small shift, and a third one receives a distorted byte. The exception is a byte with an error whose reception ended at the very start of a window: within the first 2 bits at speeds up to 9600, within the first 8 bits at higher ones. It is the tail of the pulses of the previous window.
+- **The device's own pulse.** The receiver hears the pulses of the device itself too. A received byte belongs to the window it came in: the device's own pulse, handled late, must not be taken for a pulse of another device in the next window.
+- **Being late for the first window.** If the device has not parsed the request by the start of the first window, it transmits the pulse only if the pulse still fits into the window: a pulse needs 12 bits, that is a byte with a parity bit and a stop bit plus one bit of margin. Otherwise the pulse ends in the next window and is taken there for a bit of another device. Having skipped the pulse, the device listens to the bus in this window as with a recessive bit. The following windows keep the same grid. If the first window is already over, the device gives up arbitration.
+- **The response.** The winner starts its response when the last window is over, not right after its last pulse.
+
+The client is silent during arbitration. It receives the pulses of the devices as `0xFF` bytes. The pulses of two devices that overlap with a shift may arrive as a distorted byte, for example `0xFE`, or as a byte with a parity or framing error. So the client looks for the start of the response frame among all received bytes: it checks the checksum and, if it does not match, goes on searching from the next byte.
+
+The window timer is not adjusted to the received bytes during arbitration. All devices count the windows from the end of the request, so the difference of their clock frequencies adds up from window to window and has to fit into the margin of a window. A device needs an accurate clock, from a crystal.
 
 ### Timings
 
-The duration of the arbitration window and the timeout of the first window depend on the command and bus settings. This is necessary to ensure stable operation at different speeds.
+The duration of the arbitration window and the moment the first window starts depend on the command and the speed. This is necessary to ensure stable operation at different speeds. They do not depend on the parity or the number of stop bits.
 
 The entire process of sending a response to a request can be divided into three phases:
 
@@ -222,21 +252,47 @@ The entire process of sending a response to a request can be divided into three 
 2. **Arbitration**
 3. **Sending a data package**
 
-The waiting time for the start of arbitration is limited to below 800 μs. This duration is sufficient to process an interrupt on a controller with an 8 MHz clock (selected experimentally) and to transmit 3 characters (as specified by Modbus, though there are actually 3.5 characters).
+The start of the first window is counted from the end of the last byte of the request to the start bit of the pulse in the first window. The end of a byte is the end of its first stop bit: the receiver of a device waits for one stop bit, and the second one is not counted. All devices on the bus follow one grid of windows, so the values of the tables are mandatory: with a window of another length a device drifts away from the others within 32 windows.
 
-The duration of the arbitration window is defined as the reception time of 12 bits (one UART frame with 2 stop bits and a parity bit) plus a time reserve for interrupt processing. The time reserve for interrupts is limited to below 50 μs (selected experimentally) and is a multiple of the transmission time of one bit.
+The `0x46` command:
 
-The timeout for receiving a response is calculated as `waiting for the start of arbitration + duration of the arbitration window * number of bits in arbitration`. For scanning, the number of arbitration bits is 32.
+| Speed | Start of the first window | Arbitration window |
+|---:|---|---|
+| 1200 | 36 bits (30000 µs) | 13 bits (10833 µs) |
+| 2400 | 36 bits (15000 µs) | 13 bits (5417 µs) |
+| 4800 | 36 bits (7500 µs) | 13 bits (2708 µs) |
+| 9600 | 36 bits (3750 µs) | 13 bits (1354 µs) |
+| 19200 | 36 bits (1875 µs) | 16 bits (833 µs) |
+| 38400 | 52 bits (1354 µs) | 16 bits (417 µs) |
+| 57600 | 68 bits (1181 µs) | 16 bits (278 µs) |
+| 115200 | 116 bits (1007 µs) | 20 bits (174 µs) |
+| 230400 | 212 bits (920 µs) | 24 bits (104 µs) |
 
-_To poll for events, you can use an optimized timeout value—see details below._
+The `0x60` command, legacy rules: at any speed the first window starts after 44 bits, and a window lasts 20 bits.
 
-Formula for calculating the timeout:
+The values for `0x46` come as follows. A device counts time with a timer whose step is 1 bit at speeds up to 9600 and 4 bits at higher ones.
+
+- The start of the first window is `max(36 bits, 20 bits + 833 µs)`. 36 bits are 3 characters of 12 bits (the Modbus specification has 3.5 characters). 20 bits + 833 µs give a controller with an 8 MHz clock time to parse the request at high speeds: 800 µs were selected experimentally, and devices use 833 µs (1/1200 s), a whole number of timer steps at every speed above 9600.
+- The arbitration window is the reception time of 12 bits (one UART frame with 2 stop bits and a parity bit) plus a margin for interrupt processing. The margin is at least 50 µs (selected experimentally) and is rounded up to the timer step.
+
+The formulas set only the moments on the bus. A device detects the end of the request itself, by the silence after the last byte. The Modbus standard allows a pause of up to 1.5 characters inside a frame, so Wiren Board devices wait 28 bits after the last byte is received: a pause of 1.5 characters plus the reception time of the next byte. The time left to parse the request runs from that moment to the start of the first window. For the `0x46` command it is 8 bits at speeds up to 9600, 417 µs at 19200, and more at higher speeds. For the `0x60` command it is 16 bits at any speed: 139 µs at 115200 and 69 µs at 230400. A device that has not made it follows the rule "Being late for the first window" above.
+
+Arbitration ends `start of the first window + duration of the arbitration window * number of bits in arbitration` after the request. The number of arbitration bits is 32 for scanning and 12 for events.
+
+The response of the winner starts after the end of arbitration, so the client waits for the response frame longer. To the end of arbitration it adds the time the device takes to prepare the response and turn on its transmitter, the time to receive the response, and the latencies of its own adapter and operating system.
+
+_When polling events, the client can tell earlier that there is no one to respond, by the first received byte, see [Timeout waiting for response in events](#timeout-waiting-for-response-in-events)._
+
+Formula for the end of arbitration:
 
 ```
-max(3.5 symbols, (12 bits + 800us)) + N * max(13 bits, 12 bits + ceil_bits(50us))
+0x46:  max(36 bits, 20 bits + 833us) + N * (12 bits + ceil_step(50us))
+0x60:  44 bits + N * 20 bits
 ```
 
-where `N` is the number of arbitration windows, and `ceil_bits(x)` rounds up to a multiple of the bit transmission length. For example, for a boost rate of 57600 (with a transmission time of one bit equal to 17 µs), it will be calculated as `ceil(50 / 17) = ceil(2.88) = 3`.
+where `N` is the number of arbitration windows, and `ceil_step(x)` rounds up to the step of the device timer. For example, at a baud rate of 115200 the timer step is 4 bits, 34.7 µs: `ceil(50 / 34.7) = 2` steps, that is 8 bits, and a window lasts 20 bits.
+
+> How to measure with an oscilloscope. Measure on the data line, not on the driver enable signal. The first `0xFF` byte on the bus is not necessarily the first window: the high bits of the marker may be recessive. The `0x6` marker (a `0x03` scan response) gives a pulse in the very first window. With the `0x8` and `0x9` markers (there are events) the first window is empty, and the pulse comes in the second one. With the `0xF` marker (no events, or the scan is over) the first four windows are empty.
 
 ## Events
 
@@ -304,13 +360,13 @@ This packet is sent by the device that wins the arbitration (lowest priority tok
 Example:
 `<- FD 46 12 52 5D`
 
-The cycle of an event request and device response for one event with 2 bytes of data takes **42** frames, which corresponds to **48.125** ms at 9600 baud and **4.01** ms at 115200 baud.
+The cycle of an event request and a device response with one event with 2 bytes of data takes (9 bytes of the request + 14 bytes of the response) × 11 bits + the start of the first window + 12 arbitration windows (see [Timings](#timings)). This is at least 445 bits, about **46** ms, at 9600 baud and at least 609 bits, about **5.3** ms, at 115200 baud.
 
 ## Event polling order
 
 The polling cycle can begin after the completion of any command, including the server's response. The cycle starts with the client sending a packet containing the `0x10` event request command. If there is nothing to confirm, set the confirmation field to the 0 address 0 flag.
 
-Devices conduct arbitration over the standard 3.5 frames (see description below). If some devices have events to report, the device that wins arbitration responds with a packet using the `0x11` command, transmitting a list of events. Each event includes an identifier, a type, and optionally additional data. According to the standard, the maximum packet size is 256 bytes. If the events do not fit into a single packet, the device will continue to win arbitration on the next request and transmit the remaining events.
+Devices run arbitration (see the description below; the moment it starts is given in [Timings](#timings)). If some devices have events to report, the device that wins arbitration responds with a packet using the `0x11` command, transmitting a list of events. Each event includes an identifier, a type, and optionally additional data. According to the standard, the maximum packet size is 256 bytes. If the events do not fit into a single packet, the device will continue to win arbitration on the next request and transmit the remaining events.
 
 The device fills a packet as follows:
 
@@ -328,6 +384,14 @@ If a device is transmitting too many events and preventing others from reporting
 
 For arbitration when polling events, the concatenation of the packet priority marker (*not to be confused with the event priority*) (4 bits) and the device `server_id` (8 bits) is used.
 
+The priority marker:
+
+- `0x8` – the device has high priority events;
+- `0x9` – the device has low priority events only;
+- `0xF` – there are no events, or the device's `server_id` is lower than the minimum one of the request.
+
+All devices take part in arbitration, those without events included.
+
 > It is better to use `server_id` instead of the device serial number, because arbitration takes 4 times less time, and at the time of setting up event polling, unique `server_id` values are already expected for all devices.
 
 At the beginning, a priority marker allows devices with higher priority events to win arbitration earlier, thereby reducing latency for those events. Also, the lowest priority token (`0xF`) is used by devices when there are no new events, which allows one of the devices to indicate that there are no events (command `0x12`).
@@ -336,7 +400,7 @@ Currently, there are two available event priorities (`HIGH` and `LOW`).
 
 ### Timeout waiting for response in events
 
-An event polling implementation can use a standard timeout formula where 12 arbitration bits are expected (4 priority marker bits and 8 `server_id` bits). In practice, you can use a hack that reduces this time.
+An event polling implementation can wait for the end of arbitration of 12 windows (4 priority marker bits and 8 `server_id` bits), see [Timings](#timings). In practice, you can use a hack that reduces this time.
 
 Recall that in arbitration, bit 0 is dominant (i.e., higher priority). The recessive bit (1) is not actually sent to the bus during arbitration.
 
@@ -351,9 +415,9 @@ In fact, the response timeout is defined as the time from sending the request un
 - For values from 240 to 247, the binary representation begins with `11110` — the first character appears in the **ninth** window.
 - Values greater than 247 are not allowed.
 
-This means that if no frame is received after waiting through 9 arbitration windows, there are no devices on the bus participating in arbitration.
+This means that if no character is received within 9 arbitration windows, there are no devices on the bus participating in arbitration. If a character has come, the response frame is still to be waited for, see [Timings](#timings).
 
-Thus, it is possible to reduce the waiting time from 12 arbitration windows to 9 (plus the waiting time for arbitration to start).
+Thus, it is possible to reduce the waiting time from 12 arbitration windows to 9 (plus the waiting time for arbitration to start and the latencies of the client's adapter and operating system).
 
 ## Event confirmation
 
@@ -366,7 +430,7 @@ A confirmation with the device's own `server_id` and a flag equal to the current
 - it resets the sent events. An event that occurred again after it was sent stays waiting to be sent with the new value;
 - it toggles the flag, even if there was nothing to reset.
 
-A confirmation with the other flag changes nothing: the unconfirmed packet comes again with the same flag.
+A confirmation with the other flag changes nothing: the unconfirmed packet comes again with the same flag. A device also ignores a confirmation that carries another `server_id`: its events wait for their own confirmation, however many requests pass. The device takes part in the arbitration of such a request as usual.
 
 As long as the client confirms only the packets it has received, no two different consecutive packets from the same device have the same flag. Flags from different devices are independent.
 
@@ -402,11 +466,15 @@ First of all, it was decided to implement notifications when a device’s regist
 
 Technically, each register can generate events, and a register’s value can be changed in the device not only through Modbus writing. To limit traffic on the bus, this behavior is controlled via a special command. By default, register change event reporting is disabled; once permission is granted to send events when a value changes for a specific register, the device will begin sending an event.
 
+While the event of a register is disabled, its changes are not remembered: after enabling, only new ones come. Changes do not pile up: however many times a register has changed before sending, there is one event, and it carries the value at the moment of sending.
+
+A device must not fill the bus with events of quickly changing values. Such registers need a hysteresis or a limit on the event rate, for example no more than one event per 100–200 ms.
+
 ### Device reset detection
 
 As soon as the firmware starts, it sends a power-on event. This is the only event that is allowed once enabled. When the client receives this event, it understands that the device has been rebooted and that event generation must be reconfigured. It makes sense to send the next event request only after successful configuration of event generation on the device. After a reset, the power-on event will not appear until the device reboots again.
 
-The enable event is of type `0x0F`, ID 0, with low priority.
+The enable event is of type `0x0F`, ID 0, with low priority. It has no additional data, so it takes 4 bytes in a packet: `00 0F 00 00`. Like the other events, it is reset by a confirmation from the client.
 
 If the client has restarted and plans to configure all devices regardless, it can disable the sending of the enable event so as not to waste time receiving it during the next event request cycle.
 
