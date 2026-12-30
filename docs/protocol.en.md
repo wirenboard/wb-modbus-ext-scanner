@@ -277,11 +277,9 @@ The values for `0x46` come as follows. A device counts time with a timer whose s
 
 The formulas set only the moments on the bus. A device detects the end of the request itself, by the silence after the last byte. The Modbus standard allows a pause of up to 1.5 characters inside a frame, so Wiren Board devices wait 28 bits after the last byte is received: a pause of 1.5 characters plus the reception time of the next byte. The time left to parse the request runs from that moment to the start of the first window: 8 bits at speeds up to 9600, 417 µs at 19200, and more at higher speeds.
 
-The timeout for receiving a response is calculated as `start of the first window + duration of the arbitration window * number of bits in arbitration`. The number of arbitration bits is 32 for scanning and 12 for events.
+Arbitration ends `start of the first window + duration of the arbitration window * number of bits in arbitration` after the request. The number of arbitration bits is 32 for scanning and 12 for events.
 
-_To poll for events, you can use an optimized timeout value—see details below._
-
-Formula for calculating the timeout:
+Formula for the end of arbitration:
 
 ```
 0x46:  max(36 bits, 20 bits + 833us) + N * (12 bits + ceil_step(50us))
@@ -289,6 +287,12 @@ Formula for calculating the timeout:
 ```
 
 where `N` is the number of arbitration windows, and `ceil_step(x)` rounds up to the step of the device timer. For example, at a baud rate of 115200 the timer step is 4 bits, 34.7 µs: `ceil(50 / 34.7) = 2` steps, that is 8 bits, and a window lasts 20 bits.
+
+How long the client waits:
+
+- **The first byte.** During arbitration the client receives the pulses of the devices as `0xFF` bytes. If there were no pulses, the first byte to come is the first byte of the response. The winner starts its response after the last window is over, and Wiren Board devices start it about one character later. So the client waits for the first byte until the end of arbitration plus 2 characters: one character of pause and the byte itself. In event polling the first pulse comes no later than in the ninth window, see [Timeout waiting for response in events](#timeout-waiting-for-response-in-events).
+- **Silence between bytes.** After a pulse the bus may stay silent until the response: up to 29 windows in scanning and up to 8 windows in events, plus the character of pause before the response. While the client has received only `0xFF` bytes, such silence is not the end of a frame.
+- **Delays of the client.** These times are counted on the bus, from the end of the last byte of the request. The client adds the delays of its adapter and operating system to them.
 
 > How to measure with an oscilloscope. Measure on the data line, not on the driver enable signal. The first `0xFF` byte on the bus is not necessarily the first window: the high bits of the marker may be recessive. The `0x6` marker (a `0x03` scan response) gives a pulse in the very first window. With the `0x8` and `0x9` markers (there are events) the first window is empty, and the pulse comes in the second one. With the `0xF` marker (no events, or the scan is over) the first four windows are empty.
 
