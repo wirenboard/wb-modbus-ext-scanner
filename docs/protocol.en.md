@@ -112,7 +112,7 @@ Example:
 <-FF FF FF FF FF FF FF FF FF FD 46 03 00 01 EB 37 0C CE DC
 ```
 
-In this case, the client ignores bytes with the value `0xFF` until it receives a response frame. Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
+Everything the client receives before the response frame is arbitration pulses, see [How arbitration works](#how-arbitration-works). Based on the client's response, it is important to record all detected devices and their Modbus addresses. If a duplicate Modbus address is found, it can be changed by identifying the device via its serial number.
 
 Between scanning requests, the client can execute any command—for example, reading information about the device or changing the address by accessing the device via its serial number.
 
@@ -135,7 +135,7 @@ The scan request can be repeated periodically, allowing the system to detect whe
 
 ## Scan order
 
-The client selects the speed and parity settings and sends the start scan command (`0x01`) with them. Next, the devices run arbitration, and if there are devices on the bus, one of them will return a scan response with the command `0x03`. All preceding `0xFF` bytes must be ignored. If no response is received within the timeout (see [Timings](#timings)), then there are no devices on the bus with these connection settings, and you can proceed to scan using other port settings. If a response is received, you can send the command to continue scanning (`0x02`) to receive data about the next device. This process can be repeated until the scan is completed (`0x04`).
+The client selects the speed and parity settings and sends the start scan command (`0x01`) with them. Next, the devices run arbitration, and if there are devices on the bus, one of them will return a scan response with the command `0x03`. The bytes received before the response frame must be skipped: they are arbitration pulses, and not always `0xFF`. If no response is received within the timeout (see [Timings](#timings)), then there are no devices on the bus with these connection settings, and you can proceed to scan using other port settings. If a response is received, you can send the command to continue scanning (`0x02`) to receive data about the next device. This process can be repeated until the scan is completed (`0x04`).
 
 The client runs the whole scan, from `0x01` to `0x04`, with one command: `0x46` or `0x60`. Whether the two commands share the scan state is not defined by the protocol.
 
@@ -238,7 +238,7 @@ Rules for a device:
 - **Being late for the first window.** If the device has not parsed the request by the start of the first window, it transmits the pulse only if the pulse still fits into the window: a pulse needs 12 bits, that is a byte with a parity bit and a stop bit plus one bit of margin. Otherwise the pulse ends in the next window and is taken there for a bit of another device. Having skipped the pulse, the device listens to the bus in this window as with a recessive bit. The following windows keep the same grid. If the first window is already over, the device gives up arbitration.
 - **The response.** The winner starts its response when the last window is over, not right after its last pulse.
 
-The client is silent during arbitration.
+The client is silent during arbitration. It receives the pulses of the devices as `0xFF` bytes. The pulses of two devices that overlap with a shift may arrive as a distorted byte, for example `0xFE`, or as a byte with a parity or framing error. So the client looks for the start of the response frame among all received bytes and checks the checksum.
 
 The window timer is not adjusted to the received bytes during arbitration. All devices count the windows from the end of the request, so the difference of their clock frequencies adds up from window to window and has to fit into the margin of a window. A device needs an accurate clock, from a crystal.
 
