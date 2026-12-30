@@ -417,7 +417,7 @@ In fact, the response timeout is defined as the time from sending the request un
 
 This means that if no character is received within 9 arbitration windows, there are no devices on the bus participating in arbitration. If a character has come, the response frame is still to be waited for, see [Timings](#timings).
 
-Thus, it is possible to reduce the waiting time from 12 arbitration windows to 9 (plus the waiting time for arbitration to start).
+Thus, it is possible to reduce the waiting time from 12 arbitration windows to 9 (plus the waiting time for arbitration to start and the latencies of the client's adapter and operating system).
 
 ## Event confirmation
 
