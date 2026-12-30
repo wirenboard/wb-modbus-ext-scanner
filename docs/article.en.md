@@ -214,7 +214,7 @@ Dominant state is transmitted as `0xFF` using standard USART transmission and ha
 
 **Recessive state** is silence during the arbitration window, meaning the transmitter is disabled. This avoids the RS-485 hardware limitation where simultaneous transmission of different states is impossible.
 
-**Arbitration window** is the time needed to receive 12 bits (one UART frame with two stop bits and a parity bit) plus a 50 µs buffer for interrupt processing in the slave microcontroller. This buffer is a multiple of the bit transmission time.
+**Arbitration window** is the time needed to receive 12 bits (one UART frame with two stop bits and a parity bit) plus a buffer of at least 50 µs for interrupt processing in the slave microcontroller. The buffer is rounded up to the step of the slave's timer: 1 bit at speeds up to 9600 and 4 bits at higher ones.
 
 ![Recessive and dominant states of the bus at the time of arbitration](media/en/rs485_arbitration_logic_analyzer.png "Recessive and dominant states of the bus at the time of arbitration")
 _Logic analyzer picture of recessive and dominant states on the bus at the time of arbitration_
@@ -264,11 +264,13 @@ To understand the timings, let’s revisit the structure of a UART frame. Each b
 #### Key Timing Parameters
 
 - **Wait for Arbitration Start:** The time between the master’s request and the first arbitration window.  
-- **Upper Limit:** The transmission time of 3.5 characters (Modbus standard), allowing the master to switch from transmitter to receiver mode.  
-- **Lower Limit:** 800 µs, experimentally determined with a safety margin, ensuring devices have time to process the request and decide whether to participate in arbitration.  
-- **Arbitration Window Duration:** The time required to transmit one 12-bit UART frame (8 data bits, 1 parity bit, 2 stop bits, and 1 start bit) plus 50 µs for processing. This is rounded up to a whole bit duration.  
+- **Upper Limit:** The transmission time of 3 characters of 12 bits (the Modbus standard has 3.5), allowing the master to switch from transmitter to receiver mode.  
+- **Lower Limit:** 800 µs, experimentally determined with a safety margin, ensuring devices have time to process the request and decide whether to participate in arbitration. It follows the 20 bits of silence that end the request, and the timer step makes it 833 µs: `20 bits + 833 µs`.  
+- **Arbitration Window Duration:** The time required to transmit one 12-bit UART frame (8 data bits, 1 parity bit, 2 stop bits, and 1 start bit) plus at least 50 µs for processing. The margin is rounded up to the timer step: 1 bit at speeds up to 9600 and 4 bits at higher ones.  
 - **Timeout for Receiving Response:** The time the master waits to determine if no devices support Fast Modbus, after which it falls back to classic polling.  
 - **Calculation:** `Wait for arbitration start + (Arbitration window duration * Number of bits in arbitration)`.
+
+The exact values for every speed are in the [protocol description](protocol.en.md#timings).
 
 
 ![Formation of a timeout for receiving a response](media/en/rs485_arbitration_timeout.png "Formation of a timeout for receiving a response")
@@ -278,13 +280,13 @@ _Creating a timeout for receiving a response_
 
 - **Bit Duration:** `(1s / 115200 bps) * 1000000 = 8.681 µs`  
 - **Wait for Arbitration Start:**  
-  - `3.5 * (1 start + 8 data + 1 parity + 2 stop) = 42 bits * 8.681 µs = 364.602 µs`  
-  - Since this is less than 800 µs, we round up: `ROUNDUP(800 / 8.681) = 93 bits` → `93 * 8.681 = 807.333 µs`  
+  - `3 * (1 start + 8 data + 1 parity + 2 stop) = 36 bits * 8.681 µs = 312.5 µs`  
+  - Since this is less than `20 bits + 833 µs`, we take the latter: `20 * 8.681 + 833.3 = 1006.9 µs` (116 bits)  
 - **Arbitration Window Duration:**  
-  - `(12 bits * 8.681 µs) + ROUNDUP(50 µs / 8.681 µs) * 8.681 µs = 104.172 + 68.681 = 156.258 µs`  
+  - `12 bits + ROUNDUP(50 µs / (4 * 8.681 µs)) * 4 bits = 12 + 8 = 20 bits` → `20 * 8.681 = 173.6 µs`  
 - **Timeout for Response:**  
-  - **Scan (32 bits):** `807.333 µs + 156.258 µs * 32 = 5800.256 µs ≈ 5.8 ms`  
-  - **Events (12 bits):** `807.333 µs + 156.258 µs * 12 = 2675.096 µs ≈ 2.7 ms`
+  - **Scan (32 bits):** `1006.9 µs + 173.6 µs * 32 = 6562.5 µs ≈ 6.6 ms`  
+  - **Events (12 bits):** `1006.9 µs + 173.6 µs * 12 = 3090.3 µs ≈ 3.1 ms`
 
 ## Scan
 
